@@ -9,8 +9,24 @@ import {
   TrainingGroup,
 } from '../types/club';
 import { BELT_DEFINITIONS, TRAINING_GROUPS } from '../utils/beltUtils';
-import { calculateAgeAndCategory, formatWhatsAppUrl, getTodayISO } from '../utils/dateUtils';
+import {
+  calculateAgeAndCategory,
+  formatCurrencyTRY,
+  formatWhatsAppUrl,
+  formatYearMonthTR,
+  getDaysCountInMonth,
+  getTodayISO,
+  getYearMonthFromISO,
+  parseISODate,
+} from '../utils/dateUtils';
 import { BeltBadge } from './BeltBadge';
+
+export interface InitialMonthCustomDues {
+  yearMonth: string;
+  amount: number;
+  paid: boolean;
+  note?: string;
+}
 
 interface AthleteFormModalProps {
   open: boolean;
@@ -18,7 +34,8 @@ interface AthleteFormModalProps {
   onClose: () => void;
   onSave: (
     payload: Omit<Athlete, 'id' | 'createdAt' | 'updatedAt'>,
-    editingId?: string
+    editingId?: string,
+    initialCustomDues?: InitialMonthCustomDues
   ) => void;
 }
 
@@ -32,6 +49,7 @@ const INITIAL_FORM = (): Omit<Athlete, 'id' | 'createdAt' | 'updatedAt'> => ({
   beltLevel: 'Beyaz',
   lastBeltDate: getTodayISO(),
   trainingGroup: 'Minik Başlangıç',
+  monthlyFee: 1500,
   parentName: '',
   parentPhone: '',
   healthNotes: '',
@@ -47,11 +65,26 @@ export const AthleteFormModal: React.FC<AthleteFormModalProps> = ({
   const [form, setForm] = useState(INITIAL_FORM);
   const [beltMenuOpen, setBeltMenuOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [useMidMonthCustomFee, setUseMidMonthCustomFee] = useState(false);
+  const [midMonthFeeInput, setMidMonthFeeInput] = useState('');
+  const [midMonthNote, setMidMonthNote] = useState('Ay içi yeni başlangıç');
+  const [midMonthPaid, setMidMonthPaid] = useState(false);
+
+  const todayISO = getTodayISO();
+  const currentYM = getYearMonthFromISO(todayISO);
+  const currentMonthLabel = formatYearMonthTR(currentYM);
+  const todayParts = parseISODate(todayISO);
+  const daysInCurrentMonth = getDaysCountInMonth(todayParts.year, todayParts.month);
+  const remainingDaysInMonth = Math.max(1, daysInCurrentMonth - todayParts.day + 1);
 
   useEffect(() => {
     if (!open) return;
     setErrorMsg('');
     setBeltMenuOpen(false);
+    setUseMidMonthCustomFee(false);
+    setMidMonthFeeInput('');
+    setMidMonthNote('Ay içi yeni başlangıç');
+    setMidMonthPaid(false);
     if (editingAthlete) {
       setForm({
         fullName: editingAthlete.fullName,
@@ -63,6 +96,7 @@ export const AthleteFormModal: React.FC<AthleteFormModalProps> = ({
         beltLevel: editingAthlete.beltLevel,
         lastBeltDate: editingAthlete.lastBeltDate,
         trainingGroup: editingAthlete.trainingGroup,
+        monthlyFee: editingAthlete.monthlyFee ?? 1500,
         parentName: editingAthlete.parentName,
         parentPhone: editingAthlete.parentPhone,
         healthNotes: editingAthlete.healthNotes ?? '',
@@ -76,6 +110,12 @@ export const AthleteFormModal: React.FC<AthleteFormModalProps> = ({
   if (!open) return null;
 
   const { age, category } = calculateAgeAndCategory(form.birthDate);
+  const standardFee = Math.max(0, Number(form.monthlyFee) || 0);
+  const suggestedProrated =
+    standardFee > 0
+      ? Math.round(((remainingDaysInMonth / daysInCurrentMonth) * standardFee) / 50) * 50
+      : 0;
+  const suggestedHalf = standardFee > 0 ? Math.round(standardFee / 2 / 10) * 10 : 0;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,17 +128,32 @@ export const AthleteFormModal: React.FC<AthleteFormModalProps> = ({
       return;
     }
 
+    const initialCustomDues: InitialMonthCustomDues | undefined =
+      !editingAthlete && useMidMonthCustomFee
+        ? {
+            yearMonth: currentYM,
+            amount:
+              midMonthFeeInput.trim() === ''
+                ? 0
+                : Math.max(0, Math.round(Number(midMonthFeeInput) || 0)),
+            paid: midMonthPaid,
+            note: midMonthNote.trim() || 'Ay içi yeni başlangıç',
+          }
+        : undefined;
+
     onSave(
       {
         ...form,
         fullName: form.fullName.trim(),
+        monthlyFee: standardFee,
         tcIdentityNo: form.tcIdentityNo?.trim() || '',
         licenseNo: form.licenseNo?.trim() || '',
         parentName: form.parentName.trim(),
         parentPhone: form.parentPhone.trim(),
         healthNotes: form.healthNotes?.trim() || '',
       },
-      editingAthlete?.id
+      editingAthlete?.id,
+      initialCustomDues
     );
   };
 
@@ -344,6 +399,138 @@ export const AthleteFormModal: React.FC<AthleteFormModalProps> = ({
                     className="w-full min-h-[44px] px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600 font-mono"
                   />
                 </div>
+              </div>
+
+              <div className="sm:col-span-2 space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Standart Aylık Aidat Tutarı (₺)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      step={50}
+                      inputMode="numeric"
+                      value={form.monthlyFee ?? 0}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          monthlyFee:
+                            e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)),
+                        })
+                      }
+                      placeholder="Örn: 1500"
+                      className="w-full min-h-[44px] pl-3.5 pr-10 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600 font-mono tabular-nums"
+                    />
+                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-500 pointer-events-none">
+                      ₺
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Sporcunun normal tam aylarda ödeyeceği standart kulüp aidatı.
+                  </p>
+                </div>
+
+                {!editingAthlete && (
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                    <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={useMidMonthCustomFee}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setUseMidMonthCustomFee(checked);
+                          if (checked && midMonthFeeInput === '') {
+                            setMidMonthFeeInput(String(suggestedProrated || suggestedHalf));
+                          }
+                        }}
+                        className="w-4 h-4 mt-0.5 rounded accent-blue-600 cursor-pointer shrink-0"
+                      />
+                      <span className="text-xs font-semibold text-slate-800 leading-snug">
+                        Ay içi yeni başlangıç: {currentMonthLabel} için manuel özel aidat tutarı belirle
+                      </span>
+                    </label>
+
+                    {useMidMonthCustomFee && (
+                      <div className="space-y-3 pt-1 border-t border-slate-200/80">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              {currentMonthLabel} Manuel Tutarı (₺)
+                            </label>
+                            <div className="relative">
+                              <input
+                                type="number"
+                                min={0}
+                                step={10}
+                                inputMode="numeric"
+                                value={midMonthFeeInput}
+                                onChange={(e) => setMidMonthFeeInput(e.target.value)}
+                                placeholder="Örn: 750"
+                                className="w-full min-h-[42px] pl-3 pr-9 py-2 text-sm font-bold rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 font-mono tabular-nums"
+                              />
+                              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500 pointer-events-none">
+                                ₺
+                              </span>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              Not (Opsiyonel)
+                            </label>
+                            <input
+                              type="text"
+                              value={midMonthNote}
+                              onChange={(e) => setMidMonthNote(e.target.value)}
+                              placeholder="Örn: Ay ortası kayıt"
+                              className="w-full min-h-[42px] px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {suggestedProrated > 0 && suggestedProrated < standardFee && (
+                            <button
+                              type="button"
+                              onClick={() => setMidMonthFeeInput(String(suggestedProrated))}
+                              className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[11px] font-medium tabular-nums"
+                            >
+                              Kalan {remainingDaysInMonth} Gün (~{formatCurrencyTRY(suggestedProrated)})
+                            </button>
+                          )}
+                          {suggestedHalf > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setMidMonthFeeInput(String(suggestedHalf))}
+                              className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[11px] font-medium tabular-nums"
+                            >
+                              Yarım Ay ({formatCurrencyTRY(suggestedHalf)})
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setMidMonthFeeInput('0')}
+                            className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[11px] font-medium tabular-nums"
+                          >
+                            0 ₺ (Ücretsiz)
+                          </button>
+                        </div>
+
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={midMonthPaid}
+                            onChange={(e) => setMidMonthPaid(e.target.checked)}
+                            className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                          />
+                          <span>{currentMonthLabel} aidatı ödendi olarak işaretle</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>

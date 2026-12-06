@@ -184,3 +184,39 @@ export function formatWhatsAppUrl(phone: string, message?: string): string {
   }
   return base;
 }
+
+/**
+ * Formats year and month (1-12) into YYYY-MM.
+ */
+export function toYearMonth(year: number, month: number): string {
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+}
+
+/**
+ * Extracts YYYY-MM from a YYYY-MM-DD date string.
+ */
+export function getYearMonthFromISO(iso: string): string {
+  const { year, month } = parseISODate(iso);
+  return toYearMonth(year, month);
+}
+
+/**
+ * Formats YYYY-MM into Turkish month + year label (e.g., "Aralık 2026").
+ */
+export function formatYearMonthTR(yearMonth: string): string {
+  const parts = yearMonth.split('-');
+  if (parts.length !== 2) return yearMonth;
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  const monthName = TURKISH_MONTHS[month - 1] ?? '';
+  return `${monthName} ${year}`;
+}
+
+/**
+ * Formats numeric amount in Turkish Lira (e.g., "1.500 ₺").
+ */
+export function formatCurrencyTRY(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return `${new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 0 }).format(safe)} ₺`;
+}
+

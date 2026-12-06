@@ -1,5 +1,18 @@
-import { Athlete, AttendanceRecord, AttendanceStatus, ClubMetadata } from '../types/club';
-import { getTodayISO, getWeekdayIndex, parseISODate, shiftISODate, toISODate } from '../utils/dateUtils';
+import {
+  Athlete,
+  AttendanceRecord,
+  AttendanceStatus,
+  ClubMetadata,
+  DuesPaymentRecord,
+} from '../types/club';
+import {
+  getTodayISO,
+  getWeekdayIndex,
+  getYearMonthFromISO,
+  parseISODate,
+  shiftISODate,
+  toISODate,
+} from '../utils/dateUtils';
 
 export const DEFAULT_CLUB_METADATA: ClubMetadata = {
   clubName: 'Anadolu Dojang Taekwondo S.K.',
@@ -33,6 +46,7 @@ export function createSeedAthletes(): Athlete[] {
       beltLevel: 'Sarı',
       lastBeltDate: monthsAgoISO(4, 10), // 4 aydır Sarı -> Sınava hazır
       trainingGroup: 'Minik Başlangıç',
+      monthlyFee: 1250,
       parentName: 'Murat Demirtaş',
       parentPhone: '0532 418 72 90',
       healthNotes: 'Toz alerjisi var, salonda ekstra dikkat.',
@@ -51,6 +65,7 @@ export function createSeedAthletes(): Athlete[] {
       beltLevel: 'Mavi',
       lastBeltDate: monthsAgoISO(5, 20), // 5 aydır Mavi -> Sınava hazır
       trainingGroup: 'Yıldız Müsabık',
+      monthlyFee: 1500,
       parentName: 'Ayşe Kaya',
       parentPhone: '0544 612 35 14',
       healthNotes: 'Müsabaka kadrosu, sol ayak bileği bandajlı.',
@@ -69,6 +84,7 @@ export function createSeedAthletes(): Athlete[] {
       beltLevel: 'Kırmızı-Siyah',
       lastBeltDate: monthsAgoISO(6, 12),
       trainingGroup: 'Genç-Büyük Akşam Grubu',
+      monthlyFee: 1600,
       parentName: 'Hakan Arslan',
       parentPhone: '0533 890 11 47',
       healthNotes: '',
@@ -87,6 +103,7 @@ export function createSeedAthletes(): Athlete[] {
       beltLevel: 'Beyaz',
       lastBeltDate: monthsAgoISO(2, 1),
       trainingGroup: 'Minik Başlangıç',
+      monthlyFee: 1250,
       parentName: 'Fatma Öztürk',
       parentPhone: '0505 349 88 21',
       healthNotes: 'Yeni kayıt, lisans evrakları teslim edildi.',
@@ -105,6 +122,7 @@ export function createSeedAthletes(): Athlete[] {
       beltLevel: 'Yeşil',
       lastBeltDate: monthsAgoISO(2, 18),
       trainingGroup: 'Yıldız Müsabık',
+      monthlyFee: 1500,
       parentName: 'Kemal Şahin',
       parentPhone: '0542 775 09 63',
       healthNotes: 'Okul sınav dönemi nedeniyle zaman zaman izinli.',
@@ -123,6 +141,7 @@ export function createSeedAthletes(): Athlete[] {
       beltLevel: 'Siyah 1. Dan',
       lastBeltDate: monthsAgoISO(14, 8),
       trainingGroup: 'Poomsae Özel Grubu',
+      monthlyFee: 1750,
       parentName: 'Selim Yıldırım',
       parentPhone: '0535 204 66 78',
       healthNotes: 'Bölge Poomsae seçme adayı.',
@@ -141,6 +160,7 @@ export function createSeedAthletes(): Athlete[] {
       beltLevel: 'Kırmızı',
       lastBeltDate: monthsAgoISO(5, 4),
       trainingGroup: 'Yıldız Müsabık',
+      monthlyFee: 1500,
       parentName: 'Gülşen Çelik',
       parentPhone: '0538 914 52 09',
       healthNotes: 'Son haftalarda devamsızlık artışı mevcut, veli ile görüşüldü.',
@@ -159,6 +179,7 @@ export function createSeedAthletes(): Athlete[] {
       beltLevel: 'Mavi-Kırmızı',
       lastBeltDate: monthsAgoISO(7, 15),
       trainingGroup: 'Genç-Büyük Akşam Grubu',
+      monthlyFee: 1600,
       parentName: 'Orhan Aydın',
       parentPhone: '0541 683 29 45',
       healthNotes: 'Diz sakatlığı nedeniyle 1 ay donduruldu.',
@@ -242,3 +263,49 @@ export function createSeedAttendance(athletes: Athlete[]): AttendanceRecord[] {
 
   return records;
 }
+
+/**
+ * Generates realistic current-month and previous-month dues payment records so the
+ * monthly collection summary and unpaid WhatsApp reminder workflow work immediately.
+ */
+export function createSeedDuesPayments(athletes: Athlete[]): DuesPaymentRecord[] {
+  const today = getTodayISO();
+  const currentYM = getYearMonthFromISO(today);
+  const prevYM = getYearMonthFromISO(monthsAgoISO(1, 10));
+  const records: DuesPaymentRecord[] = [];
+
+  // Leave two active athletes unpaid for the current month so reminders are ready to test
+  const unpaidCurrentIds = new Set(['ath-004', 'ath-007']);
+
+  athletes.forEach((athlete) => {
+    if (athlete.status !== 'Aktif') return;
+    const fee = athlete.monthlyFee ?? 1500;
+
+    // Previous month: all active athletes paid
+    records.push({
+      id: `${prevYM}_${athlete.id}`,
+      yearMonth: prevYM,
+      athleteId: athlete.id,
+      paid: true,
+      amount: fee,
+      paidAt: `${prevYM}-05`,
+      updatedAt: `${prevYM}-05T18:00:00`,
+    });
+
+    // Current month: most paid, 2 unpaid
+    if (!unpaidCurrentIds.has(athlete.id)) {
+      records.push({
+        id: `${currentYM}_${athlete.id}`,
+        yearMonth: currentYM,
+        athleteId: athlete.id,
+        paid: true,
+        amount: fee,
+        paidAt: today,
+        updatedAt: `${today}T18:30:00`,
+      });
+    }
+  });
+
+  return records;
+}
+

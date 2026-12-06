@@ -1,21 +1,53 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, MessageCircle, Phone, Send, X } from 'lucide-react';
 import { Athlete } from '../types/club';
-import { formatWhatsAppUrl } from '../utils/dateUtils';
+import {
+  formatCurrencyTRY,
+  formatWhatsAppUrl,
+  formatYearMonthTR,
+  getTodayISO,
+  getYearMonthFromISO,
+} from '../utils/dateUtils';
+
+export type WhatsAppTemplateId =
+  | 'training-expected'
+  | 'dues-reminder'
+  | 'absence-notice'
+  | 'belt-exam'
+  | 'license-reminder'
+  | 'general-greeting';
 
 interface WhatsAppMessageModalProps {
   athlete: Athlete | null;
+  initialTemplateId?: WhatsAppTemplateId;
+  duesMonthLabel?: string;
+  duesAmount?: number;
   onClose: () => void;
   onSent?: (athlete: Athlete) => void;
 }
 
+interface TemplateContext {
+  duesMonthLabel: string;
+  duesAmount?: number;
+}
+
 interface MessageTemplate {
-  id: string;
+  id: WhatsAppTemplateId;
   title: string;
-  buildText: (athlete: Athlete) => string;
+  buildText: (athlete: Athlete, ctx: TemplateContext) => string;
 }
 
 const MESSAGE_TEMPLATES: MessageTemplate[] = [
+  {
+    id: 'dues-reminder',
+    title: 'Aidat Ödeme Hatırlatması',
+    buildText: (athlete, ctx) => {
+      const effectiveFee = ctx.duesAmount !== undefined ? ctx.duesAmount : athlete.monthlyFee;
+      const feeText =
+        effectiveFee && effectiveFee > 0 ? ` ${formatCurrencyTRY(effectiveFee)} tutarındaki` : '';
+      return `Sayın ${athlete.parentName || 'velimiz'}, sporcumuz ${athlete.fullName}'ın ${ctx.duesMonthLabel} dönemine ait${feeText} kulüp aidat ödemesi henüz kayıtlarımıza yansımamıştır. Ödeme yaptıysanız bilgi vermenizi rica eder, iyi günler dileriz.`;
+    },
+  },
   {
     id: 'training-expected',
     title: 'Antrenman Katılım Hatırlatması',
@@ -50,26 +82,37 @@ const MESSAGE_TEMPLATES: MessageTemplate[] = [
 
 export const WhatsAppMessageModal: React.FC<WhatsAppMessageModalProps> = ({
   athlete,
+  initialTemplateId = 'training-expected',
+  duesMonthLabel,
+  duesAmount,
   onClose,
   onSent,
 }) => {
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(MESSAGE_TEMPLATES[0].id);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(initialTemplateId);
   const [messageText, setMessageText] = useState<string>('');
+
+  const resolvedMonthLabel = useMemo(
+    () => duesMonthLabel || formatYearMonthTR(getYearMonthFromISO(getTodayISO())),
+    [duesMonthLabel]
+  );
 
   const templatesWithText = useMemo(() => {
     if (!athlete) return [];
+    const ctx: TemplateContext = { duesMonthLabel: resolvedMonthLabel, duesAmount };
     return MESSAGE_TEMPLATES.map((tpl) => ({
       ...tpl,
-      text: tpl.buildText(athlete),
+      text: tpl.buildText(athlete, ctx),
     }));
-  }, [athlete]);
+  }, [athlete, resolvedMonthLabel, duesAmount]);
 
   useEffect(() => {
     if (!athlete) return;
-    const defaultTpl = MESSAGE_TEMPLATES[0];
-    setSelectedTemplateId(defaultTpl.id);
-    setMessageText(defaultTpl.buildText(athlete));
-  }, [athlete]);
+    const ctx: TemplateContext = { duesMonthLabel: resolvedMonthLabel, duesAmount };
+    const matched =
+      MESSAGE_TEMPLATES.find((t) => t.id === initialTemplateId) ?? MESSAGE_TEMPLATES[0];
+    setSelectedTemplateId(matched.id);
+    setMessageText(matched.buildText(athlete, ctx));
+  }, [athlete, initialTemplateId, resolvedMonthLabel, duesAmount]);
 
   if (!athlete) return null;
 

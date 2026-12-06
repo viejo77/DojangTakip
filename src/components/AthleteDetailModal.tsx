@@ -7,20 +7,25 @@ import {
   Edit3,
   HeartPulse,
   MessageCircle,
+  Pencil,
   Phone,
   ShieldCheck,
   User,
+  Wallet,
   X,
 } from 'lucide-react';
-import { Athlete, AttendanceRecord } from '../types/club';
+import { Athlete, AttendanceRecord, DuesPaymentRecord } from '../types/club';
 import {
   calculateAgeAndCategory,
+  formatCurrencyTRY,
   formatDateTR,
+  formatYearMonthTR,
   getMonthDaysISO,
   getTodayISO,
   getWeekdayIndex,
   monthsBetweenISO,
   parseISODate,
+  toYearMonth,
   TURKISH_MONTHS,
 } from '../utils/dateUtils';
 import { getBeltMeta } from '../utils/beltUtils';
@@ -29,18 +34,26 @@ import { BeltBadge } from './BeltBadge';
 interface AthleteDetailModalProps {
   athlete: Athlete | null;
   attendance: AttendanceRecord[];
+  duesPayments: DuesPaymentRecord[];
   onClose: () => void;
   onEdit: (athlete: Athlete) => void;
   onOpenWhatsApp: (athlete: Athlete) => void;
+  onOpenWhatsAppDues: (athlete: Athlete, monthLabel: string, amount?: number) => void;
+  onToggleDuesPayment: (yearMonth: string, athlete: Athlete, paid: boolean) => void;
+  onOpenCustomDues: (yearMonth: string, athlete: Athlete) => void;
   onPromoteBelt: (athlete: Athlete) => void;
 }
 
 export const AthleteDetailModal: React.FC<AthleteDetailModalProps> = ({
   athlete,
   attendance,
+  duesPayments,
   onClose,
   onEdit,
   onOpenWhatsApp,
+  onOpenWhatsAppDues,
+  onToggleDuesPayment,
+  onOpenCustomDues,
   onPromoteBelt,
 }) => {
   const todayParts = parseISODate(getTodayISO());
@@ -301,6 +314,87 @@ export const AthleteDetailModal: React.FC<AthleteDetailModalProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Monthly Dues Card */}
+          {(() => {
+            const selectedYM = toYearMonth(selectedYear, selectedMonth);
+            const selectedMonthLabel = formatYearMonthTR(selectedYM);
+            const duesRec = duesPayments.find(
+              (d) => d.yearMonth === selectedYM && d.athleteId === athlete.id
+            );
+            const isPaid = Boolean(duesRec?.paid);
+            const isCustom = Boolean(duesRec?.isCustomAmount);
+            const feeAmount = duesRec ? duesRec.amount : athlete.monthlyFee ?? 0;
+
+            return (
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                    <Wallet className="w-4 h-4 text-emerald-600" />
+                    <span>Aylık Aidat Bilgisi ({selectedMonthLabel})</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="font-mono font-bold text-slate-900 tabular-nums">
+                      {formatCurrencyTRY(feeAmount)}
+                    </span>
+                    {isCustom && (
+                      <span className="text-[11px] font-semibold text-blue-700">
+                        Özel Tutar{duesRec?.note ? ` (${duesRec.note})` : ''}
+                      </span>
+                    )}
+                    <span aria-hidden="true" className="text-slate-300">
+                      ·
+                    </span>
+                    <span
+                      className={`text-xs font-semibold ${
+                        isPaid ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {isPaid
+                        ? `Ödendi${duesRec?.paidAt ? ` (${formatDateTR(duesRec.paidAt)})` : ''}`
+                        : 'Ödenmedi'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 flex items-center gap-2 cursor-pointer select-none text-xs font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={isPaid}
+                      onChange={(e) => onToggleDuesPayment(selectedYM, athlete, e.target.checked)}
+                      className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                    />
+                    <span>{selectedMonthLabel} Ödendi</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => onOpenCustomDues(selectedYM, athlete)}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      isCustom
+                        ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>{isCustom ? 'Tutarı Değiştir' : 'Özel Tutar'}</span>
+                  </button>
+
+                  {!isPaid && athlete.parentPhone && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenWhatsAppDues(athlete, selectedMonthLabel, feeAmount)}
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>Aidat Hatırlat</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Personal Attendance Calendar */}
           <div className="border border-slate-200 rounded-xl p-4 space-y-4">

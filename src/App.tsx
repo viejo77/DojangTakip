@@ -16,27 +16,30 @@ import {
   AttendanceStatus,
   BeltLevel,
   ClubMetadata,
+  DuesPaymentRecord,
   ToastMessage,
 } from './types/club';
 import {
   athleteService,
   attendanceService,
   clubDataService,
+  duesService,
   initializeDatabaseIfNeeded,
 } from './services/storageService';
-import { getTodayISO } from './utils/dateUtils';
+import { formatCurrencyTRY, formatYearMonthTR, getTodayISO } from './utils/dateUtils';
 import { downloadClubBackupJSON } from './utils/exportUtils';
 import { DashboardView } from './components/DashboardView';
 import { AthletesView } from './components/AthletesView';
 import { QuickAttendanceView } from './components/QuickAttendanceView';
 import { MonthlyMatrixView } from './components/MonthlyMatrixView';
-import { AthleteFormModal } from './components/AthleteFormModal';
+import { AthleteFormModal, InitialMonthCustomDues } from './components/AthleteFormModal';
 import { AthleteDetailModal } from './components/AthleteDetailModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ToastContainer } from './components/ToastContainer';
-import { WhatsAppMessageModal } from './components/WhatsAppMessageModal';
+import { WhatsAppMessageModal, WhatsAppTemplateId } from './components/WhatsAppMessageModal';
 import { BeltPromotionModal } from './components/BeltPromotionModal';
 import { ClubSettingsModal } from './components/ClubSettingsModal';
+import { CustomDuesModal } from './components/CustomDuesModal';
 
 type ConfirmAction =
   | { type: 'delete-athlete'; athlete: Athlete }
@@ -48,6 +51,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [athletes, setAthletes] = useState<Athlete[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
+  const [duesPayments, setDuesPayments] = useState<DuesPaymentRecord[]>([]);
   const [metadata, setMetadata] = useState<ClubMetadata>({
     clubName: 'Anadolu Dojang Taekwondo S.K.',
     coachName: 'Antrenör Serkan Yılmaz',
@@ -58,7 +62,16 @@ export default function App() {
   const [formModalOpen, setFormModalOpen] = useState(false);
   const [editingAthlete, setEditingAthlete] = useState<Athlete | null>(null);
   const [detailAthleteId, setDetailAthleteId] = useState<string | null>(null);
-  const [whatsAppAthlete, setWhatsAppAthlete] = useState<Athlete | null>(null);
+  const [whatsAppRequest, setWhatsAppRequest] = useState<{
+    athlete: Athlete;
+    initialTemplateId?: WhatsAppTemplateId;
+    duesMonthLabel?: string;
+    duesAmount?: number;
+  } | null>(null);
+  const [customDuesTarget, setCustomDuesTarget] = useState<{
+    yearMonth: string;
+    athleteId: string;
+  } | null>(null);
   const [promoteAthlete, setPromoteAthlete] = useState<Athlete | null>(null);
   const [clubSettingsOpen, setClubSettingsOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
@@ -69,6 +82,7 @@ export default function App() {
     const initial = initializeDatabaseIfNeeded();
     setAthletes(initial.athletes);
     setAttendance(initial.attendance);
+    setDuesPayments(initial.duesPayments);
     setMetadata(initial.metadata);
   }, []);
 
@@ -98,7 +112,8 @@ export default function App() {
 
   const handleSaveAthlete = (
     payload: Omit<Athlete, 'id' | 'createdAt' | 'updatedAt'>,
-    editingId?: string
+    editingId?: string,
+    initialCustomDues?: InitialMonthCustomDues
   ) => {
     if (editingId) {
       const updated = athleteService.update(editingId, payload);
@@ -107,7 +122,22 @@ export default function App() {
     } else {
       const created = athleteService.create(payload);
       setAthletes(created);
-      pushToast(`${payload.fullName} kulüp kütüphanesine eklendi.`);
+      const createdAthlete = created[0];
+      if (createdAthlete && initialCustomDues) {
+        const nextDues = duesService.setCustomAmount(
+          initialCustomDues.yearMonth,
+          createdAthlete.id,
+          initialCustomDues.amount,
+          createdAthlete.monthlyFee ?? 0,
+          { paid: initialCustomDues.paid, note: initialCustomDues.note }
+        );
+        setDuesPayments(nextDues);
+        pushToast(
+          `${payload.fullName} eklendi (${formatYearMonthTR(initialCustomDues.yearMonth)} özel aidat: ${formatCurrencyTRY(initialCustomDues.amount)}).`
+        );
+      } else {
+        pushToast(`${payload.fullName} kulüp kütüphanesine eklendi.`);
+      }
     }
     setFormModalOpen(false);
     setEditingAthlete(null);
@@ -121,6 +151,7 @@ export default function App() {
       const result = athleteService.remove(athlete.id);
       setAthletes(result.athletes);
       setAttendance(result.attendance);
+      setDuesPayments(result.duesPayments);
       if (detailAthleteId === athlete.id) {
         setDetailAthleteId(null);
       }
@@ -129,6 +160,7 @@ export default function App() {
       const cleared = clubDataService.clearAllData();
       setAthletes(cleared.athletes);
       setAttendance(cleared.attendance);
+      setDuesPayments(cleared.duesPayments);
       setMetadata(cleared.metadata);
       setDetailAthleteId(null);
       pushToast('Tüm örnek veriler temizlendi. Sıfırdan başlayabilirsiniz.', 'info');
@@ -136,6 +168,7 @@ export default function App() {
       const reset = clubDataService.resetToSeedData();
       setAthletes(reset.athletes);
       setAttendance(reset.attendance);
+      setDuesPayments(reset.duesPayments);
       setMetadata(reset.metadata);
       pushToast('Örnek Taekwondo kulüp verileri yeniden yüklendi.');
     }
@@ -162,6 +195,63 @@ export default function App() {
     const next = attendanceService.upsertSingle(dateISO, athleteId, status);
     setAttendance(next);
     pushToast('Yoklama hücresi güncellendi.');
+  };
+
+  const handleToggleDuesPayment = (yearMonth: string, athlete: Athlete, paid: boolean) => {
+    const standardAmount = athlete.monthlyFee ?? 0;
+    const next = duesService.setPaymentStatus(yearMonth, athlete.id, paid, standardAmount);
+    setDuesPayments(next);
+    const monthLabel = formatYearMonthTR(yearMonth);
+    pushToast(
+      paid
+        ? `${athlete.fullName} · ${monthLabel} aidatı ödendi olarak işaretlendi.`
+        : `${athlete.fullName} · ${monthLabel} aidat ödemesi kaldırıldı.`,
+      paid ? 'success' : 'info'
+    );
+  };
+
+  const handleOpenCustomDues = (yearMonth: string, athlete: Athlete) => {
+    setCustomDuesTarget({ yearMonth, athleteId: athlete.id });
+  };
+
+  const handleSaveCustomDues = (
+    yearMonth: string,
+    athlete: Athlete,
+    customAmount: number | null,
+    options?: { paid?: boolean; note?: string }
+  ) => {
+    const next = duesService.setCustomAmount(
+      yearMonth,
+      athlete.id,
+      customAmount,
+      athlete.monthlyFee ?? 0,
+      options
+    );
+    setDuesPayments(next);
+    const monthLabel = formatYearMonthTR(yearMonth);
+    if (customAmount === null) {
+      pushToast(`${athlete.fullName} · ${monthLabel} standart aidat tutarına döndürüldü.`, 'info');
+    } else {
+      pushToast(
+        `${athlete.fullName} · ${monthLabel} özel aidatı ${formatCurrencyTRY(customAmount)} olarak kaydedildi.`
+      );
+    }
+  };
+
+  const handleOpenWhatsAppGeneral = (athlete: Athlete) => {
+    setWhatsAppRequest({
+      athlete,
+      initialTemplateId: 'training-expected',
+    });
+  };
+
+  const handleOpenWhatsAppDues = (athlete: Athlete, monthLabel: string, amount?: number) => {
+    setWhatsAppRequest({
+      athlete,
+      initialTemplateId: 'dues-reminder',
+      duesMonthLabel: monthLabel,
+      duesAmount: amount,
+    });
   };
 
   const handleConfirmPromoteBelt = (
@@ -191,6 +281,7 @@ export default function App() {
       const restored = clubDataService.restoreFromBackup(parsed);
       setAthletes(restored.athletes);
       setAttendance(restored.attendance);
+      setDuesPayments(restored.duesPayments);
       setMetadata(restored.metadata);
       pushToast(
         `Yedek yüklendi: ${restored.athletes.length} sporcu ve ${restored.attendance.length} yoklama kaydı.`
@@ -204,6 +295,18 @@ export default function App() {
   const detailAthlete = detailAthleteId
     ? athletes.find((a) => a.id === detailAthleteId) ?? null
     : null;
+
+  const customDuesAthlete = customDuesTarget
+    ? athletes.find((a) => a.id === customDuesTarget.athleteId) ?? null
+    : null;
+
+  const customDuesRecord = customDuesTarget
+    ? duesPayments.find(
+        (d) =>
+          d.yearMonth === customDuesTarget.yearMonth &&
+          d.athleteId === customDuesTarget.athleteId
+      )
+    : undefined;
 
   const navItems: Array<{
     id: ActiveTab;
@@ -343,6 +446,7 @@ export default function App() {
             <DashboardView
               athletes={athletes}
               attendance={attendance}
+              duesPayments={duesPayments}
               metadata={metadata}
               onGoToTodayAttendance={() => {
                 setAttendanceDate(getTodayISO());
@@ -351,6 +455,8 @@ export default function App() {
               onAddAthlete={handleOpenAddAthlete}
               onSelectAthlete={(athlete) => setDetailAthleteId(athlete.id)}
               onPromoteBelt={(athlete) => setPromoteAthlete(athlete)}
+              onOpenWhatsAppDues={handleOpenWhatsAppDues}
+              onOpenCustomDues={handleOpenCustomDues}
               onOpenClubSettings={() => setClubSettingsOpen(true)}
             />
           )}
@@ -358,6 +464,7 @@ export default function App() {
           {activeTab === 'athletes' && (
             <AthletesView
               athletes={athletes}
+              duesPayments={duesPayments}
               metadata={metadata}
               onAddAthlete={handleOpenAddAthlete}
               onEditAthlete={handleOpenEditAthlete}
@@ -365,7 +472,10 @@ export default function App() {
                 setConfirmAction({ type: 'delete-athlete', athlete })
               }
               onSelectAthlete={(athlete) => setDetailAthleteId(athlete.id)}
-              onOpenWhatsApp={(athlete) => setWhatsAppAthlete(athlete)}
+              onOpenWhatsApp={handleOpenWhatsAppGeneral}
+              onOpenWhatsAppDues={handleOpenWhatsAppDues}
+              onToggleDuesPayment={handleToggleDuesPayment}
+              onOpenCustomDues={handleOpenCustomDues}
               onPromoteBelt={(athlete) => setPromoteAthlete(athlete)}
             />
           )}
@@ -374,9 +484,13 @@ export default function App() {
             <QuickAttendanceView
               athletes={athletes}
               attendance={attendance}
+              duesPayments={duesPayments}
               selectedDate={attendanceDate}
               onChangeDate={setAttendanceDate}
               onSaveAttendance={handleSaveAttendanceBatch}
+              onToggleDuesPayment={handleToggleDuesPayment}
+              onOpenCustomDues={handleOpenCustomDues}
+              onOpenWhatsAppDues={handleOpenWhatsAppDues}
               onGoToAthletes={() => setActiveTab('athletes')}
             />
           )}
@@ -385,8 +499,12 @@ export default function App() {
             <MonthlyMatrixView
               athletes={athletes}
               attendance={attendance}
+              duesPayments={duesPayments}
               metadata={metadata}
               onUpdateCell={handleUpdateMatrixCell}
+              onToggleDuesPayment={handleToggleDuesPayment}
+              onOpenCustomDues={handleOpenCustomDues}
+              onOpenWhatsAppDues={handleOpenWhatsAppDues}
               onImportBackup={handleImportBackup}
               onRequestResetSeed={() => setConfirmAction({ type: 'reset-seed' })}
               onRequestClearData={() => setConfirmAction({ type: 'clear-all' })}
@@ -435,9 +553,13 @@ export default function App() {
       <AthleteDetailModal
         athlete={detailAthlete}
         attendance={attendance}
+        duesPayments={duesPayments}
         onClose={() => setDetailAthleteId(null)}
         onEdit={handleOpenEditAthlete}
-        onOpenWhatsApp={(athlete) => setWhatsAppAthlete(athlete)}
+        onOpenWhatsApp={handleOpenWhatsAppGeneral}
+        onOpenWhatsAppDues={handleOpenWhatsAppDues}
+        onToggleDuesPayment={handleToggleDuesPayment}
+        onOpenCustomDues={handleOpenCustomDues}
         onPromoteBelt={(athlete) => setPromoteAthlete(athlete)}
       />
 
@@ -454,9 +576,20 @@ export default function App() {
         onSave={handleSaveClubSettings}
       />
 
+      <CustomDuesModal
+        athlete={customDuesAthlete}
+        yearMonth={customDuesTarget?.yearMonth ?? ''}
+        currentRecord={customDuesRecord}
+        onClose={() => setCustomDuesTarget(null)}
+        onSaveCustomDues={handleSaveCustomDues}
+      />
+
       <WhatsAppMessageModal
-        athlete={whatsAppAthlete}
-        onClose={() => setWhatsAppAthlete(null)}
+        athlete={whatsAppRequest?.athlete ?? null}
+        initialTemplateId={whatsAppRequest?.initialTemplateId}
+        duesMonthLabel={whatsAppRequest?.duesMonthLabel}
+        duesAmount={whatsAppRequest?.duesAmount}
+        onClose={() => setWhatsAppRequest(null)}
         onSent={(athlete) =>
           pushToast(
             `${athlete.parentName || athlete.fullName} için WhatsApp sohbeti başlatıldı.`

@@ -49,6 +49,7 @@ export interface Athlete {
   lastBeltDate: string; // YYYY-MM-DD
   beltHistory?: BeltPromotionRecord[];
   trainingGroup: TrainingGroup;
+  monthlyFee?: number; // Aylık aidat tutarı (TL)
   parentName: string;
   parentPhone: string;
   healthNotes?: string;
@@ -66,6 +67,18 @@ export interface AttendanceRecord {
   updatedAt: string;
 }
 
+export interface DuesPaymentRecord {
+  id: string; // `${yearMonth}_${athleteId}`
+  yearMonth: string; // YYYY-MM
+  athleteId: string;
+  paid: boolean;
+  amount: number;
+  isCustomAmount?: boolean; // Ay içi başlangıç vb. elle belirlenen özel tutar
+  note?: string;
+  paidAt?: string; // YYYY-MM-DD
+  updatedAt: string;
+}
+
 export interface ClubMetadata {
   clubName: string;
   coachName: string;
@@ -80,6 +93,7 @@ export interface ClubDatabaseBackup {
   metadata: ClubMetadata;
   athletes: Athlete[];
   attendance: AttendanceRecord[];
+  duesPayments?: DuesPaymentRecord[];
 }
 
 export type ActiveTab = 'dashboard' | 'athletes' | 'attendance' | 'matrix';

@@ -2,29 +2,38 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Database,
   Download,
   FileDown,
   FileSpreadsheet,
+  MessageCircle,
+  Pencil,
   Printer,
   RotateCcw,
   Trash2,
   Upload,
+  Wallet,
 } from 'lucide-react';
 import {
   Athlete,
   AttendanceRecord,
   AttendanceStatus,
   ClubMetadata,
+  DuesPaymentRecord,
   TrainingGroup,
 } from '../types/club';
 import { TRAINING_GROUPS } from '../utils/beltUtils';
 import {
+  formatCurrencyTRY,
   formatDateTR,
+  formatYearMonthTR,
   getMonthDaysISO,
   getTodayISO,
   getWeekdayIndex,
   parseISODate,
+  toYearMonth,
   TURKISH_MONTHS,
   TURKISH_WEEKDAYS_SHORT,
 } from '../utils/dateUtils';
@@ -38,8 +47,12 @@ import { BeltBadge } from './BeltBadge';
 interface MonthlyMatrixViewProps {
   athletes: Athlete[];
   attendance: AttendanceRecord[];
+  duesPayments: DuesPaymentRecord[];
   metadata: ClubMetadata;
   onUpdateCell: (dateISO: string, athleteId: string, status: AttendanceStatus | null) => void;
+  onToggleDuesPayment: (yearMonth: string, athlete: Athlete, paid: boolean) => void;
+  onOpenCustomDues: (yearMonth: string, athlete: Athlete) => void;
+  onOpenWhatsAppDues: (athlete: Athlete, monthLabel: string, amount?: number) => void;
   onImportBackup: (file: File) => void;
   onRequestResetSeed: () => void;
   onRequestClearData: () => void;
@@ -48,8 +61,12 @@ interface MonthlyMatrixViewProps {
 export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
   athletes,
   attendance,
+  duesPayments,
   metadata,
   onUpdateCell,
+  onToggleDuesPayment,
+  onOpenCustomDues,
+  onOpenWhatsAppDues,
   onImportBackup,
   onRequestResetSeed,
   onRequestClearData,
@@ -59,6 +76,7 @@ export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
   const [selectedMonth, setSelectedMonth] = useState(todayParts.month);
   const [groupFilter, setGroupFilter] = useState<TrainingGroup | 'Tümü'>('Tümü');
   const [onlyRecordedDays, setOnlyRecordedDays] = useState(false);
+  const [showUnpaidPanel, setShowUnpaidPanel] = useState(false);
 
   // Quick inline edit popover state: { athleteId, dateISO, athleteName }
   const [editingCell, setEditingCell] = useState<{
@@ -104,6 +122,48 @@ export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
       visibleDays: days,
     };
   }, [attendance, filteredAthletes, monthPrefix, selectedYear, selectedMonth, onlyRecordedDays]);
+
+  const selectedYM = toYearMonth(selectedYear, selectedMonth);
+  const selectedMonthLabel = formatYearMonthTR(selectedYM);
+
+  const duesSummary = useMemo(() => {
+    const duesMap = new Map<string, DuesPaymentRecord>();
+    duesPayments.forEach((rec) => {
+      if (rec.yearMonth === selectedYM) {
+        duesMap.set(rec.athleteId, rec);
+      }
+    });
+
+    let totalPaidAmount = 0;
+    let totalExpectedAmount = 0;
+    let paidCount = 0;
+    const unpaidItems: Array<{ athlete: Athlete; fee: number; isCustom: boolean }> = [];
+
+    filteredAthletes.forEach((athlete) => {
+      if (athlete.status !== 'Aktif') return;
+      const rec = duesMap.get(athlete.id);
+      const isPaid = Boolean(rec?.paid);
+      const isCustom = Boolean(rec?.isCustomAmount);
+      const fee = rec ? rec.amount : athlete.monthlyFee ?? 0;
+      totalExpectedAmount += fee;
+      if (isPaid) {
+        totalPaidAmount += fee;
+        paidCount += 1;
+      } else {
+        unpaidItems.push({ athlete, fee, isCustom });
+      }
+    });
+
+    return {
+      duesMap,
+      totalPaidAmount,
+      totalExpectedAmount,
+      remainingAmount: Math.max(0, totalExpectedAmount - totalPaidAmount),
+      paidCount,
+      unpaidCount: unpaidItems.length,
+      unpaidItems,
+    };
+  }, [duesPayments, filteredAthletes, selectedYM]);
 
   const availableYears = useMemo(() => {
     const years = new Set<number>([todayParts.year - 1, todayParts.year, todayParts.year + 1]);
@@ -284,6 +344,119 @@ export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
         </div>
       </div>
 
+      {/* Monthly Dues Collection Summary */}
+      {filteredAthletes.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 no-print">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center shrink-0">
+                <Wallet className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xs font-semibold text-slate-500">
+                  {selectedMonthLabel} Toplam Aidat Tahsilatı
+                  {groupFilter !== 'Tümü' ? ` · ${groupFilter}` : ''}
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <span className="text-xl font-bold font-mono text-emerald-700 tabular-nums">
+                    {formatCurrencyTRY(duesSummary.totalPaidAmount)}
+                  </span>
+                  <span className="text-xs text-slate-600 tabular-nums">
+                    Beklenen:{' '}
+                    <strong className="font-mono text-slate-800">
+                      {formatCurrencyTRY(duesSummary.totalExpectedAmount)}
+                    </strong>
+                  </span>
+                  <span aria-hidden="true" className="text-slate-300 hidden sm:inline">
+                    ·
+                  </span>
+                  <span className="text-xs text-slate-600 tabular-nums">
+                    <strong className="text-emerald-700">{duesSummary.paidCount}</strong> ödedi,{' '}
+                    <strong
+                      className={
+                        duesSummary.unpaidCount > 0 ? 'text-red-600' : 'text-slate-700'
+                      }
+                    >
+                      {duesSummary.unpaidCount}
+                    </strong>{' '}
+                    ödemedi
+                    {duesSummary.remainingAmount > 0 && (
+                      <>
+                        {' '}
+                        (Kalan:{' '}
+                        <strong className="font-mono text-red-600">
+                          {formatCurrencyTRY(duesSummary.remainingAmount)}
+                        </strong>
+                        )
+                      </>
+                    )}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {duesSummary.unpaidCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowUnpaidPanel((p) => !p)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>Ödemeyenlere WhatsApp ({duesSummary.unpaidCount})</span>
+                {showUnpaidPanel ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </button>
+            )}
+          </div>
+
+          {showUnpaidPanel && duesSummary.unpaidItems.length > 0 && (
+            <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {duesSummary.unpaidItems.map(({ athlete, fee, isCustom }) => (
+                <div
+                  key={athlete.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 truncate">
+                      {athlete.fullName}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate tabular-nums">
+                      {athlete.parentName || 'Veli'} ·{' '}
+                      <strong className="font-mono text-slate-700">
+                        {formatCurrencyTRY(fee)}
+                      </strong>
+                      {isCustom && <span className="text-blue-700 font-semibold"> (Özel)</span>}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onOpenCustomDues(selectedYM, athlete)}
+                      className="min-h-[38px] min-w-[38px] rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center transition-colors"
+                      title="Bu ayın aidat tutarını elle belirle"
+                      aria-label={`${athlete.fullName} için manuel aidat`}
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenWhatsAppDues(athlete, selectedMonthLabel, fee)}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>Hatırlat</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Legend */}
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 px-1">
         <div className="flex flex-wrap items-center gap-4">
@@ -364,6 +537,12 @@ export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
                       </th>
                     );
                   })}
+                  <th
+                    title="Aylık Aidat Durumu"
+                    className="py-2 px-2.5 text-center font-semibold bg-slate-800 border-l border-slate-700 min-w-[92px]"
+                  >
+                    Aidat
+                  </th>
                   <th
                     title="Toplam Antrenman Günü"
                     className="py-2 px-2 text-center font-semibold bg-slate-800 border-l border-slate-700 min-w-[40px]"
@@ -470,6 +649,53 @@ export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
                           </td>
                         );
                       })}
+
+                      <td className="py-1.5 px-2 text-center bg-slate-50 border-l border-slate-200 whitespace-nowrap">
+                        {(() => {
+                          const rec = duesSummary.duesMap.get(athlete.id);
+                          const isPaid = Boolean(rec?.paid);
+                          const isCustom = Boolean(rec?.isCustomAmount);
+                          const fee = rec ? rec.amount : athlete.monthlyFee ?? 0;
+                          return (
+                            <div className="inline-flex items-center justify-center gap-1.5">
+                              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={isPaid}
+                                  onChange={(e) =>
+                                    onToggleDuesPayment(selectedYM, athlete, e.target.checked)
+                                  }
+                                  className="w-3.5 h-3.5 rounded accent-emerald-600 cursor-pointer no-print"
+                                />
+                                <span
+                                  className={`font-mono text-[11px] font-semibold tabular-nums ${
+                                    isPaid ? 'text-emerald-700' : 'text-red-600'
+                                  }`}
+                                  title={
+                                    isCustom
+                                      ? `Özel tutar${rec?.note ? `: ${rec.note}` : ''}`
+                                      : undefined
+                                  }
+                                >
+                                  {formatCurrencyTRY(fee)}
+                                  {isCustom ? '*' : ''}
+                                </span>
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => onOpenCustomDues(selectedYM, athlete)}
+                                className={`p-1 rounded hover:bg-slate-200/80 transition-colors no-print ${
+                                  isCustom ? 'text-blue-700' : 'text-slate-400 hover:text-slate-700'
+                                }`}
+                                title="Bu ay için aidat tutarını elle belirle"
+                                aria-label={`${athlete.fullName} aylık aidat tutarını düzenle`}
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            </div>
+                          );
+                        })()}
+                      </td>
 
                       <td className="py-2 px-2 text-center font-mono font-semibold text-slate-800 bg-slate-50 border-l border-slate-200 tabular-nums">
                         {totalSessions}

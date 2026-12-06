@@ -4,39 +4,72 @@ import {
   Edit3,
   FileDown,
   MessageCircle,
+  Pencil,
   Phone,
   Search,
   Trash2,
   UserPlus,
   Users,
 } from 'lucide-react';
-import { Athlete, AthleteStatus, BeltLevel, ClubMetadata, TrainingGroup } from '../types/club';
+import {
+  Athlete,
+  AthleteStatus,
+  BeltLevel,
+  ClubMetadata,
+  DuesPaymentRecord,
+  TrainingGroup,
+} from '../types/club';
 import { BELT_DEFINITIONS, TRAINING_GROUPS } from '../utils/beltUtils';
-import { calculateAgeAndCategory } from '../utils/dateUtils';
+import {
+  calculateAgeAndCategory,
+  formatCurrencyTRY,
+  formatYearMonthTR,
+  getTodayISO,
+  getYearMonthFromISO,
+} from '../utils/dateUtils';
 import { downloadAthletesListPDF } from '../utils/exportUtils';
 import { BeltBadge } from './BeltBadge';
 
 interface AthletesViewProps {
   athletes: Athlete[];
+  duesPayments: DuesPaymentRecord[];
   metadata: ClubMetadata;
   onAddAthlete: () => void;
   onEditAthlete: (athlete: Athlete) => void;
   onDeleteAthlete: (athlete: Athlete) => void;
   onSelectAthlete: (athlete: Athlete) => void;
   onOpenWhatsApp: (athlete: Athlete) => void;
+  onOpenWhatsAppDues: (athlete: Athlete, monthLabel: string, amount?: number) => void;
+  onToggleDuesPayment: (yearMonth: string, athlete: Athlete, paid: boolean) => void;
+  onOpenCustomDues: (yearMonth: string, athlete: Athlete) => void;
   onPromoteBelt: (athlete: Athlete) => void;
 }
 
 export const AthletesView: React.FC<AthletesViewProps> = ({
   athletes,
+  duesPayments,
   metadata,
   onAddAthlete,
   onEditAthlete,
   onDeleteAthlete,
   onSelectAthlete,
   onOpenWhatsApp,
+  onOpenWhatsAppDues,
+  onToggleDuesPayment,
+  onOpenCustomDues,
   onPromoteBelt,
 }) => {
+  const currentYM = getYearMonthFromISO(getTodayISO());
+  const currentMonthLabel = formatYearMonthTR(currentYM);
+  const currentMonthDuesMap = useMemo(() => {
+    const map = new Map<string, DuesPaymentRecord>();
+    duesPayments.forEach((rec) => {
+      if (rec.yearMonth === currentYM) {
+        map.set(rec.athleteId, rec);
+      }
+    });
+    return map;
+  }, [duesPayments, currentYM]);
   const [searchQuery, setSearchQuery] = useState('');
   const [beltFilter, setBeltFilter] = useState<BeltLevel | 'Tümü'>('Tümü');
   const [groupFilter, setGroupFilter] = useState<TrainingGroup | 'Tümü'>('Tümü');
@@ -216,6 +249,7 @@ export const AthletesView: React.FC<AthletesViewProps> = ({
                     <th className="py-3.5 px-4">Sporcu</th>
                     <th className="py-3.5 px-4">Kuşak</th>
                     <th className="py-3.5 px-4">Grup &amp; Kategori</th>
+                    <th className="py-3.5 px-4">Aylık Aidat</th>
                     <th className="py-3.5 px-4">Lisans</th>
                     <th className="py-3.5 px-4">Veli İletişim</th>
                     <th className="py-3.5 px-4">Durum</th>
@@ -225,6 +259,11 @@ export const AthletesView: React.FC<AthletesViewProps> = ({
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {filteredAthletes.map((athlete) => {
                     const { age, category } = calculateAgeAndCategory(athlete.birthDate);
+                    const duesRec = currentMonthDuesMap.get(athlete.id);
+                    const isPaid = Boolean(duesRec?.paid);
+                    const isCustom = Boolean(duesRec?.isCustomAmount);
+                    const fee = duesRec ? duesRec.amount : athlete.monthlyFee ?? 0;
+
                     return (
                       <tr
                         key={athlete.id}
@@ -243,6 +282,70 @@ export const AthletesView: React.FC<AthletesViewProps> = ({
                         <td className="py-3.5 px-4">
                           <div className="text-slate-800 font-medium">{athlete.trainingGroup}</div>
                           <div className="text-xs text-slate-500">{category}</div>
+                        </td>
+                        <td
+                          className="py-3.5 px-4"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                              {formatCurrencyTRY(fee)}
+                            </span>
+                            {isCustom && (
+                              <span
+                                className="text-[10px] font-semibold text-blue-700"
+                                title={duesRec?.note || 'Bu ay için özel tutar'}
+                              >
+                                (Özel)
+                              </span>
+                            )}
+                            {athlete.status === 'Aktif' && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenCustomDues(currentYM, athlete)}
+                                className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-blue-700 transition-colors"
+                                title={`${currentMonthLabel} aidat tutarını elle belirle`}
+                                aria-label={`${athlete.fullName} için bu ayın aidat tutarını düzenle`}
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                          {athlete.status === 'Aktif' ? (
+                            <div className="mt-1 flex items-center gap-2">
+                              <label className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={isPaid}
+                                  onChange={(e) =>
+                                    onToggleDuesPayment(currentYM, athlete, e.target.checked)
+                                  }
+                                  className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                                />
+                                <span
+                                  className={
+                                    isPaid ? 'text-emerald-700' : 'text-red-600'
+                                  }
+                                >
+                                  {isPaid ? 'Ödendi' : 'Ödenmedi'}
+                                </span>
+                              </label>
+                              {!isPaid && athlete.parentPhone && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenWhatsAppDues(athlete, currentMonthLabel, fee)
+                                  }
+                                  className="text-[11px] font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                                  title={`${currentMonthLabel} aidat hatırlatması gönder`}
+                                >
+                                  Hatırlat
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="text-[11px] text-slate-400 mt-0.5">—</div>
+                          )}
                         </td>
                         <td className="py-3.5 px-4">
                           <div
@@ -391,6 +494,69 @@ export const AthletesView: React.FC<AthletesViewProps> = ({
                       Lisans: <strong className="text-slate-800">{athlete.licenseStatus}</strong>
                     </span>
                   </div>
+
+                  {/* Mobile Monthly Fee & Current Month Dues Status */}
+                  {(() => {
+                    const duesRec = currentMonthDuesMap.get(athlete.id);
+                    const isPaid = Boolean(duesRec?.paid);
+                    const isCustom = Boolean(duesRec?.isCustomAmount);
+                    const fee = duesRec ? duesRec.amount : athlete.monthlyFee ?? 0;
+                    return (
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                          <span>Aidat:</span>
+                          <strong className="font-mono text-slate-900 tabular-nums">
+                            {formatCurrencyTRY(fee)}
+                          </strong>
+                          {isCustom && (
+                            <span className="text-[10px] font-semibold text-blue-700">(Özel)</span>
+                          )}
+                          {athlete.status === 'Aktif' && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenCustomDues(currentYM, athlete)}
+                              className="p-1.5 rounded-lg bg-slate-100 text-slate-600 hover:text-blue-700"
+                              title="Bu ayın aidat tutarını elle belirle"
+                              aria-label="Bu ayın aidat tutarını düzenle"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        {athlete.status === 'Aktif' && (
+                          <div className="flex items-center gap-2">
+                            <label className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 flex items-center gap-1.5 text-xs font-semibold cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={isPaid}
+                                onChange={(e) =>
+                                  onToggleDuesPayment(currentYM, athlete, e.target.checked)
+                                }
+                                className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                              />
+                              <span className={isPaid ? 'text-emerald-700' : 'text-red-600'}>
+                                {isPaid ? 'Ödendi' : 'Ödenmedi'}
+                              </span>
+                            </label>
+                            {!isPaid && athlete.parentPhone && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenWhatsAppDues(athlete, currentMonthLabel, fee)
+                                }
+                                className="min-h-[36px] px-2.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold whitespace-nowrap"
+                              >
+                                Aidat Hatırlat
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {athlete.parentPhone && (
                     <div
